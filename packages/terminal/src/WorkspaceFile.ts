@@ -7,6 +7,7 @@ export class WorkspaceFileError extends Schema.TaggedError<WorkspaceFileError>()
   'WorkspaceFileError',
   {
     message: Schema.String,
+    reason: Schema.Literals(['missing', 'unsupported']),
   },
 ) {}
 
@@ -35,8 +36,11 @@ export const workspaceContents = Effect.fn('WorkspaceFile.read')(function* (
 
       return content
     },
-    catch: () =>
+    catch: (error) =>
       new WorkspaceFileError({
+        reason: Schema.is(Schema.Struct({ code: Schema.Literal('ENOENT') }))(error)
+          ? 'missing'
+          : 'unsupported',
         message:
           'Only existing text files up to 2 MiB inside this repository can be edited. Symlinks and special files are not supported.',
       }),

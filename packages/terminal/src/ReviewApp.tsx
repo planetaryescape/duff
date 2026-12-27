@@ -1,5 +1,6 @@
 import type { EmbeddedTerminalRenderable } from '@opentui/core'
 import { useKeyboard, useTerminalDimensions } from '@opentui/react'
+import { Match } from 'effect'
 import { useSyncExternalStore } from 'react'
 
 import { EditorPane } from './EditorPane'
@@ -37,6 +38,7 @@ export type Action =
   | { readonly type: 'removedLines' }
   | { readonly type: 'help' }
   | { readonly type: 'refresh' }
+  | { readonly type: 'poll' }
   | { readonly type: 'hunk'; readonly direction: number }
   | { readonly type: 'quit' }
   | { readonly type: 'exited'; readonly code: number }
@@ -197,17 +199,31 @@ export function ReviewApp({ state, terminal, dispatch }: AppProps) {
         break
     }
   })
-  const comparison = state.review?.review
 
-  const title = comparison
-    ? `${comparison.headBranch} → ${comparison.baseBranch}`
+  const title = state.review
+    ? Match.value(state.review).pipe(
+        Match.when(
+          { mode: 'branch' },
+          ({ review }) => `${review.headBranch} → ${review.baseBranch}`,
+        ),
+        Match.when(
+          { mode: 'live' },
+          ({ review }) => `live · attached HEAD ${review.baseCommit.slice(0, 8)}`,
+        ),
+        Match.exhaustive,
+      )
     : 'Opening review'
+
+  const description =
+    state.review?.mode === 'live'
+      ? 'disk vs attached HEAD · includes pre-existing changes'
+      : 'editable workspace vs merge base'
 
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={palette.background}>
       <text height={1} fg={palette.text} wrapMode="none" truncate>
         {' '}
-        {`duff  ${title}  ·  editable workspace vs merge base`}
+        {`duff  ${title}  ·  ${description}`}
       </text>
       <box flexDirection="row" flexGrow={1} overflow="hidden">
         <FileSidebar

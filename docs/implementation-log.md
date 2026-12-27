@@ -412,3 +412,19 @@ Verification: `bun run check`; 333 existing application tests plus four terminal
 Limits: no macOS execution, owner-plugin/LSP-stack qualification, Windows, clipboard-provider check or large-diff stress result is claimed. Extension packaging still contains only its existing files; this work did not install the VSIX into an owner editor or change extension packaging rules. Owner repositories and Git configuration remained unchanged.
 
 Delivery at recording: local implementation on `feat/terminal-neovim-review`, pending commit and PR publication. No release or deployment was triggered.
+
+## 2026-12-27: Single-repository live terminal review
+
+Scope: S13 adds opt-in `--live` for following local agent work without moving a home-directory OpenCode conversation. `WorkspaceReview` in core captures HEAD and reads net working-tree changes plus untracked paths through the existing isolated Git process layer. The terminal supplies process-local viewed marks, one-second serialized polling, safe clean-buffer reload, cursor/viewport restoration, and unsaved-buffer conflict notices. Existing branch-review persistence, immutable extension contracts, provider behavior and telemetry routing remain unchanged.
+
+The first implementation slice deliberately keeps one repository per Duff process. The baseline is the committed HEAD at launch, not a copied dirty-workspace snapshot or a claim of chat-specific ownership. Existing dirty edits are included. Agent commits do not move the baseline. There are no new Git refs, review database writes, dependencies, daemon, MCP surface, OpenCode source changes, Rex integration or dotfiles edits.
+
+Verification: `bun run check`, `bun run test` and `bun run build` passed on Linux, including 335 core/extension tests, 16 terminal tests and the policy-rule tests. Real temporary Git tests cover direct-on-main edits, staged and unstaged changes, untracked/ignored/unusual paths, rename/deletion handling, fixed baselines after commits, unresolved index conflict refusal, and unchanged index/status/HEAD after inspection. Real-Neovim and full-CLI tests cover automatic discovery/removal, clean external reload without cursor/viewport jumps, viewed invalidation, unsaved-edit preservation, explicit reload resolution, returning to a previously opened buffer through Neovim, tracked/untracked removals, and clean shutdown.
+
+The initial full-CLI test exposed a shutdown race: polling could await an editor RPC after Neovim exited. The entrypoint now races the owned action loop against the editor's exit notification and cancels polling during teardown. The regression failed before that correction and passes afterward. Manual review also corrected polling to follow the actual active reviewed buffer and to avoid reopening the first file after the reader navigates elsewhere.
+
+Automated Traits review was attempted but blocked because its MCP server is anchored to the non-Git home directory. No automated trait review or preference save is claimed. Applicable installed traits and changed paths were reviewed manually; the OpenCode session was not moved.
+
+Limits: polling is not an atomic Git/filesystem snapshot. Live marks and the attachment baseline do not survive restart. Large-repository responsiveness, live-mode macOS execution, the owner's full Neovim plugin/LSP stack, and native compiled/installed-artifact behavior for this slice remain unqualified. Repo switching, compact companion navigation, conversation registration and Rex placement remain future slices.
+
+Delivery at recording: verified local changes prepared for a normal-hook atomic commit and direct push to origin's verified default branch, `main`. No owner binary installation, release, provider mutation or infrastructure deployment was performed. The pre-existing untracked `.agents/traits/` directory is preserved outside the feature commit.

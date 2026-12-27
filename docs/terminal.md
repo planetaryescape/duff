@@ -1,4 +1,4 @@
-# Terminal review PoC
+# Terminal review
 
 Status: implemented, separate from the VS Code client. Not a published binary.
 
@@ -18,6 +18,22 @@ Select a file to open its real workspace buffer in Neovim at its first diff. Reo
 The editor shows live workspace contents against the pinned base, not an immutable HEAD diff. Uncommitted and unsaved edits are deliberately visible. Refresh rereads the committed comparison, clears previous decorations, and opens the selected path if still available. Uncommitted-only paths are not added to the list in this slice.
 
 Opening a file does not mark it viewed. Marking records a content fingerprint. A save with different contents, reopening a changed buffer, or resuming with different disk contents invalidates the mark. Changing the comparison's immutable revisions clears all terminal marks. Fingerprints conservatively invalidate files whose disk encoding differs from Neovim's normalized buffer text.
+
+## Live workspace mode
+
+```sh
+bun run tui --live --repo /path/to/repository
+```
+
+This opt-in mode works directly on the current branch, including `main`. Core's `WorkspaceReview` captures the repository root and current HEAD commit once, then compares the on-disk workspace against that fixed commit. The file list includes net tracked changes, staged additions/deletions/renames reflected on disk, and untracked paths not excluded by Git's ignore rules. Intermediate index contents are not a separate diff surface. Commits made after attachment do not move the baseline or clear the review. Pre-existing dirty changes and other agents' changes are included; this does not establish conversation-specific ownership.
+
+`LiveTerminalReview` adapts that capability to the existing terminal controller and Neovim. A scoped one-second poll requests refreshes through the same serialized action queue as user input; at most one poll is pending. There is no filesystem watcher or daemon. Git inspection uses the existing shell-free, environment-isolated process adapter. It does not fetch, switch branches, stage files, create refs, or write Git configuration. Unresolved index conflicts pause refresh with an error instead of showing an empty successful review.
+
+When an open file changes externally, Duff reloads its clean buffer and restores the cursor and viewport rather than reopening at the first hunk. If there are unsaved edits, it leaves the buffer untouched and shows a conflict notice. Resolve through normal Neovim actions, such as `:edit!` to explicitly discard the buffer's changes and reload disk. Duff does not issue that command automatically. Removed files leave the open buffer intact with a notice; explicitly reopening a tracked deletion shows the read-only base snapshot. An untracked file that disappears is removed from the file list without destroying its open buffer.
+
+Live viewed marks are in memory, invalidate when the disk fingerprint changes, and do not acquire the branch-review progress lock or write its files. Restarting captures a new baseline and clears live marks. `r` refreshes live state without resetting the reading position. Closing Neovim cancels in-flight polling before terminal teardown.
+
+`--base` and `--live` are mutually exclusive. Omitting `--live` keeps the existing branch-review behavior and persistent progress. The live slice is single-repository only: repo switching, compact companion layout, conversation registration, MCP controls, and Rex placement are not implemented. The reusable Git capability is exposed through `@duff/core/workspace-review`, not a separate terminal-only Git implementation.
 
 ## Controls
 
@@ -44,7 +60,7 @@ All seven global keys are configurable and reserved. Other editor input, includi
 | `z` / `d` | Toggle focus mode / removed lines |
 | `?` | Open keyboard help |
 | `[` / `]` | Previous / next review hunk, including across files |
-| `r` | Refresh the committed comparison |
+| `r` | Refresh the branch comparison or live workspace |
 | `q` | Ask Neovim to quit, with unsaved-buffer confirmation |
 
 Neovim commands: `:DuffFiles`, `:DuffViewed`, `:DuffViewedNext`, `:DuffFocus`, `:DuffRemoved`, `:DuffHelp`, `:DuffNextHunk`, `:DuffPreviousHunk`, `:DuffToggleView`. Changing buffers through Neovim updates the active path and sidebar selection for reviewed files. No user mappings are rewritten. Normal `:qa`, `:wqa` and explicit `:qa!` remain available.
@@ -106,6 +122,8 @@ While Duff owns the interactive screen, native diagnostics cannot write to the s
 
 Terminal progress is separate from extension sessions and databases:
 
+The following persistence rules apply to branch review. Live marks are process-local, as described above.
+
 ```text
 $XDG_STATE_HOME/duff/terminal/<repository-and-base-hash>.json
 ```
@@ -120,6 +138,6 @@ Run `bun run check`, `bun run test`, and `bun run build`. `bun run test:terminal
 
 The complete CLI is driven through a PTY: focus switching, custom config mapping, readable deep filenames, list/tree switching and folding, first-diff reopening, cross-file hunk movement, Neovim buffer synchronization, real editing and saving, virtual deletions, viewed-state restart recovery and invalidation, resize, unsaved-buffer quit cancellation, and clean exit. The review-actions flow checks mark-and-next through completion, repeated marking, unrelated-buffer refusal, native focus folds and manual-fold restoration, recomputation after edits/saves, removed-line toggling, and help at 120 × 30 and 80 × 24. Separate checks cover configuration defaults/rejection, read-only deleted buffers and symlink/binary refusal.
 
-The 13 terminal tests passed on Linux and in an isolated macOS preview using Bun 1.4.4 and Neovim 0.12.5. Tests use temporary repositories and isolated Neovim configuration, not the owner's full plugins. Set `DUFF_TERMINAL_EVIDENCE_DIR=/absolute/output/path` during the navigation regression to save native rendered frames as JSON and text. These frames use synthetic source, not private project files.
+The original 13 terminal tests passed on Linux and in an isolated macOS preview using Bun 1.4.4 and Neovim 0.12.5. The current Linux suite passes 16 terminal tests. New live-mode checks use real temporary Git repositories and Neovim: initial empty state, automatic path discovery/removal, commit-stable baseline, external reload, viewport preservation, unsaved-edit conflict, returning to a buffer through Neovim, and clean shutdown. Live-mode macOS execution and the owner's full plugins are not qualified. Set `DUFF_TERMINAL_EVIDENCE_DIR=/absolute/output/path` during the navigation regression to save native rendered frames as JSON and text. These frames use synthetic source, not private project files.
 
-Not qualified: the owner's full plugin/LSP configuration for this iteration, Windows, clipboard-provider integration, large-diff responsiveness or concurrent filesystem mutation. Comments, provider PR discovery, split diffs and unchanged-code folding are outside this first flow. Hunk informs the minimal navigation/layout, but its read-only renderer is not used because Neovim owns the code surface.
+Not qualified: the owner's full plugin/LSP configuration for this iteration, Windows, clipboard-provider integration, large-diff responsiveness or atomicity across concurrent Git/filesystem changes. Comments, provider PR discovery, split diffs and unchanged-code folding are outside this first flow. Hunk informs the minimal navigation/layout, but its read-only renderer is not used because Neovim owns the code surface.

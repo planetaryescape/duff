@@ -97,7 +97,7 @@ function DuffReview.display(focus, removed, context)
   vim.cmd("redraw!")
 end
 
-function DuffReview.open(path, base, readonly)
+function DuffReview.open(path, base, readonly, disk)
   local buffer
   if readonly then
     local name = "duff://deleted/" .. path
@@ -123,7 +123,11 @@ function DuffReview.open(path, base, readonly)
     buffer = vim.fn.bufadd(path)
     vim.fn.bufload(buffer)
   end
-  bases[buffer] = { base = base, readonly = readonly }
+  local previous = bases[buffer]
+  bases[buffer] = {
+    base = base, readonly = readonly,
+    disk = previous and previous.disk or disk,
+  }
   vim.api.nvim_set_current_buf(buffer)
   if not readonly then
     refresh(buffer)
@@ -134,6 +138,38 @@ function DuffReview.open(path, base, readonly)
     vim.api.nvim_win_set_cursor(0, { 1, 0 })
   end
   return vim.fn.sha256(text(buffer))
+end
+
+function DuffReview.synchronize(path, contents)
+  local buffer = vim.fn.bufnr(path)
+  local review = bases[buffer]
+  if not review or not vim.api.nvim_buf_is_loaded(buffer) then return "unchanged" end
+  if contents == review.disk and vim.bo[buffer].modified then return "unchanged" end
+  local normalized = contents:gsub("\r\n", "\n")
+  if text(buffer) == normalized then
+    review.disk = contents
+    return "unchanged"
+  end
+  if vim.bo[buffer].modified then return "conflict" end
+  local views = {}
+  for _, window in ipairs(vim.fn.win_findbuf(buffer)) do
+    views[window] = vim.api.nvim_win_call(window, vim.fn.winsaveview)
+  end
+  local lines = vim.split(normalized, "\n", { plain = true })
+  local endofline = normalized:sub(-1) == "\n"
+  if endofline then table.remove(lines) end
+  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
+  vim.bo[buffer].endofline = endofline
+  vim.bo[buffer].modified = false
+  review.disk = contents
+  refresh(buffer)
+  for window, view in pairs(views) do
+    if vim.api.nvim_win_is_valid(window) then
+      vim.api.nvim_win_call(window, function() vim.fn.winrestview(view) end)
+    end
+  end
+  vim.cmd("redraw!")
+  return "reloaded"
 end
 
 function DuffReview.fingerprint()
@@ -183,6 +219,7 @@ vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "BufWritePost" }, {
   callback = function(event)
     refresh(event.buf)
     if event.event == "BufWritePost" then
+      if bases[event.buf] then bases[event.buf].disk = text(event.buf) end
       vim.rpcnotify(channel, "duff.saved", vim.api.nvim_buf_get_name(event.buf), vim.fn.sha256(text(event.buf)))
     end
   end,

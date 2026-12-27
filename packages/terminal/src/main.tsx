@@ -3,12 +3,14 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { makeGitReviewLayer } from '@duff/core/review'
+import { makeWorkspaceReviewLayer } from '@duff/core/workspace-review'
 import { createCliRenderer } from '@opentui/core'
 import { createRoot } from '@opentui/react'
-import { Effect, Layer, Queue, Schema } from 'effect'
+import { Deferred, Effect, Layer, Queue, Schedule, Schema } from 'effect'
 import { parse } from 'shell-quote'
 
 import { EditorTerminal } from './EditorTerminal'
+import { makeLiveTerminalReviewLayer } from './LiveTerminalReview'
 import { makeNeovimLayer } from './Neovim'
 import { type Action, initialAppState, ReviewHost } from './ReviewApp'
 import { ReviewStore } from './ReviewStore'
@@ -20,9 +22,14 @@ import { makeTerminalReviewLayer, TerminalError } from './TerminalReview'
 const help = `Duff terminal review
 
 bun run tui --base main [--repo /path/to/repo] [--editor /path/to/nvim] [--config /path/to/config.json]
+bun run tui --live --repo /path/to/repo
 
 Requires Bun 1.3.5+ and Neovim 0.10+ on Linux or macOS.
 Reviews committed branch paths against their merge base; buffers are live workspace files.
+--live includes staged, unstaged and untracked paths against HEAD pinned at launch.
+Refreshes once a second without resetting the reading position. Existing dirty changes
+are included; changes are repository-wide, not attributed to an agent or conversation.
+Live viewed marks last only for this process. --base and --live cannot be combined.
 Uses your normal Neovim configuration. --editor must name a Neovim executable or wrapper,
 not a shell alias. Quoted arguments are supported; shell operators are not.
 Defaults to DUFF_NVIM, VISUAL, EDITOR, then nvim on PATH. The command must run Neovim.
@@ -41,7 +48,8 @@ const SavedNotification = Schema.Tuple([Schema.String, Schema.String])
 const options = parseArgs({
   args: Bun.argv.slice(2),
   options: {
-    base: { type: 'string', default: 'main' },
+    base: { type: 'string' },
+    live: { type: 'boolean' },
     repo: { type: 'string', default: process.cwd() },
     editor: {
       type: 'string',
@@ -54,6 +62,9 @@ const options = parseArgs({
 })
 
 const program = Effect.gen(function* () {
+  if (options.values.live && options.values.base !== undefined)
+    return yield* new TerminalError({ message: 'Choose --live or --base, not both.' })
+
   const settings = yield* readTerminalSettings({
     home: homedir(),
     configHome: process.env.XDG_CONFIG_HOME,
@@ -86,6 +97,7 @@ const program = Effect.gen(function* () {
   )
 
   const queue = yield* Queue.unbounded<Action>()
+  const editorExit = yield* Deferred.make<number>()
 
   const dispatch = (action: Action) => {
     Queue.offerUnsafe(queue, action)
@@ -205,12 +217,15 @@ const program = Effect.gen(function* () {
         }
       }
     },
-    exited: (code) => dispatch({ type: 'exited', code }),
+    exited: (code) => {
+      Deferred.doneUnsafe(editorExit, Effect.succeed(code))
+      dispatch({ type: 'exited', code })
+    },
   })
 
-  const reviewLayer = makeTerminalReviewLayer({
+  const branchReviewLayer = makeTerminalReviewLayer({
     root: resolve(options.values.repo),
-    base: options.values.base,
+    base: options.values.base ?? 'main',
     stateDirectory: join(
       process.env.XDG_STATE_HOME && isAbsolute(process.env.XDG_STATE_HOME)
         ? process.env.XDG_STATE_HOME
@@ -218,7 +233,16 @@ const program = Effect.gen(function* () {
       'duff',
       'terminal',
     ),
-  }).pipe(Layer.provide(makeGitReviewLayer(process.env)), Layer.provideMerge(editorLayer))
+  })
+
+  const liveReviewLayer = makeLiveTerminalReviewLayer(resolve(options.values.repo)).pipe(
+    Layer.provide(makeWorkspaceReviewLayer(process.env)),
+  )
+
+  const reviewLayer = (options.values.live ? liveReviewLayer : branchReviewLayer).pipe(
+    Layer.provide(makeGitReviewLayer(process.env)),
+    Layer.provideMerge(editorLayer),
+  )
 
   const controllerLayer = makeTerminalControllerLayer(store).pipe(Layer.provide(reviewLayer))
 
@@ -237,13 +261,25 @@ const program = Effect.gen(function* () {
 
     yield* update({ type: 'refresh' })
 
+    let pollPending = false
+
+    if (options.values.live)
+      yield* Effect.sync(() => {
+        if (!pollPending) {
+          pollPending = true
+          dispatch({ type: 'poll' })
+        }
+      }).pipe(Effect.repeat(Schedule.spaced('1 second')), Effect.forkScoped)
+
     while (true) {
       const action = yield* Queue.take(queue)
 
       if (action.type === 'exited' || action.type === 'stop') return action.code
       yield* update(action)
+
+      if (action.type === 'poll') pollPending = false
     }
-  }).pipe(Effect.provide(controllerLayer))
+  }).pipe(Effect.provide(controllerLayer), Effect.raceFirst(Deferred.await(editorExit)))
 }).pipe(Effect.scoped)
 
 if (options.values.help) {

@@ -16,6 +16,14 @@ Requires Linux or macOS, Bun 1.3.5+, and Neovim 0.10+. F6 switches between the c
 
 The list contains committed branch changes. The editor compares live workspace buffers against the pinned merge base, so unsaved and uncommitted edits can differ from the committed review. Saving writes the real file. No fetch, checkout, staging, provider writes, or existing extension storage changes occur.
 
+For live agent work, including work directly on `main`, use:
+
+```sh
+bun run tui --live --repo /path/to/repository
+```
+
+Live mode lists net disk changes and untracked files against HEAD captured at launch. It refreshes once a second, keeps changes visible after agent commits, and preserves your reading position on external reloads. Unsaved Neovim buffers are never replaced automatically. Existing dirty changes are included; this is repository-wide review, not attribution to one chat. Live viewed marks last only for the running process. `--live` and `--base` cannot be combined.
+
 See [terminal flow, controls, storage, and limits](docs/terminal.md).
 
 ## Install the latest release

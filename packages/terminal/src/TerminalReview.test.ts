@@ -15,12 +15,14 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { makeGitReviewLayer } from '@duff/core/review'
+import { makeWorkspaceReviewLayer } from '@duff/core/workspace-review'
 import { expect, it } from '@effect/vitest'
 import { type EmbeddedTerminalRenderable } from '@opentui/core'
 import { createTestRenderer } from '@opentui/core/testing'
 import { Effect, Layer, Queue, Schema } from 'effect'
 
 import { EditorTerminal } from './EditorTerminal'
+import { makeLiveTerminalReviewLayer } from './LiveTerminalReview'
 import { makeNeovimLayer, Neovim } from './Neovim'
 import { makeTerminalReviewLayer, TerminalReview } from './TerminalReview'
 
@@ -112,6 +114,190 @@ const waitForNormalMode = (terminal: EmbeddedTerminalRenderable) =>
       () => new ScreenFailure({ message: `Normal mode not reached\n${terminal.screen().text}` }),
     ),
   )
+
+it.live(
+  'reloads external live edits without moving the viewport and preserves unsaved buffers on conflict',
+  () =>
+    Effect.gen(function* () {
+      const files = yield* fixture
+      const lines = Array.from({ length: 80 }, (_, index) => `line ${index + 1}\n`)
+      const original = `export const value = 3\n${lines.join('')}`
+      yield* Effect.promise(() => writeFile(join(files.root, 'code.ts'), original))
+      const view = yield* screen
+      const terminal = new EditorTerminal(view.renderer, { width: '100%', height: '100%' })
+      view.renderer.root.add(terminal)
+      terminal.focus()
+
+      const editorLayer = makeNeovimLayer({
+        root: files.root,
+        command: ['nvim', '-u', files.config, '-i', 'NONE'],
+        environment,
+        terminal,
+        notification: () => {},
+        exited: () => {},
+      })
+
+      const reviewLayer = makeLiveTerminalReviewLayer(files.root).pipe(
+        Layer.provide(makeWorkspaceReviewLayer(environment)),
+        Layer.provide(makeGitReviewLayer(environment)),
+        Layer.provideMerge(editorLayer),
+      )
+
+      yield* Effect.gen(function* () {
+        const review = yield* TerminalReview
+        const editor = yield* Neovim
+        const initial = yield* review.load()
+        expect(initial.mode).toBe('live')
+        expect(initial.review.files).toEqual([{ path: 'code.ts', status: 'M' }])
+        const file = initial.review.files[0]
+        expect(file).toBeDefined()
+
+        if (!file) return
+        yield* review.open(file)
+        yield* waitForText(terminal, 'export const value = 3')
+        yield* waitForText(terminal, '- export const value = 2')
+        yield* review.markViewed()
+        yield* Effect.promise(() => view.mockInput.typeText('40Gzt'))
+        yield* waitForText(terminal, 'line 39')
+        const updated = original.replace('line 39\n', 'external-marker\n')
+        yield* Effect.promise(() => writeFile(join(files.root, 'code.ts'), updated))
+        const refreshed = yield* review.load()
+        expect(refreshed.viewed.size).toBe(0)
+        yield* waitForText(terminal, 'external-marker')
+        expect(terminal.screen().text).not.toContain('export const value = 3')
+        yield* Effect.promise(() =>
+          view.mockInput.typeText(
+            ':lua print("cursor=" .. vim.fn.line(".") .. ",top=" .. vim.fn.line("w0"))',
+          ),
+        )
+        view.mockInput.pressEnter()
+        yield* waitForText(terminal, 'cursor=40,top=40')
+        yield* Effect.promise(() => view.mockInput.typeText('A unsaved-local'))
+        yield* waitForText(terminal, '-- INSERT --')
+        view.mockInput.pressEscape()
+        yield* waitForNormalMode(terminal)
+        const unsaved = yield* editor.fingerprint()
+        expect((yield* review.load()).notice).toBeUndefined()
+        yield* Effect.promise(() =>
+          writeFile(
+            join(files.root, 'code.ts'),
+            updated.replace('external-marker', 'second-external'),
+          ),
+        )
+        expect((yield* review.load()).notice).toContain('conflict with unsaved edits')
+        expect(yield* editor.fingerprint()).toEqual(unsaved)
+        yield* waitForText(terminal, 'unsaved-local')
+        expect(
+          yield* Effect.promise(() => readFile(join(files.root, 'code.ts'), 'utf8')),
+        ).not.toContain('unsaved-local')
+        yield* Effect.promise(() => view.mockInput.typeText(':edit!'))
+        view.mockInput.pressEnter()
+        yield* waitForText(terminal, 'second-external')
+        expect((yield* review.load()).notice).toBeUndefined()
+        yield* Effect.promise(() =>
+          writeFile(join(files.root, 'untracked.txt'), 'another buffer\n'),
+        )
+        const withUntracked = yield* review.load()
+        const untracked = withUntracked.review.files.find((file) => file.path === 'untracked.txt')
+        expect(untracked).toBeDefined()
+
+        if (!untracked) return
+        yield* review.open(untracked)
+        yield* waitForText(terminal, 'another buffer')
+        yield* Effect.promise(() => view.mockInput.typeText(':b#'))
+        view.mockInput.pressEnter()
+        yield* waitForText(terminal, 'second-external')
+        yield* Effect.promise(() =>
+          writeFile(
+            join(files.root, 'code.ts'),
+            updated.replace('external-marker', 'third-external'),
+          ),
+        )
+        yield* review.load()
+        yield* waitForText(terminal, 'third-external')
+        yield* Effect.promise(() => rm(join(files.root, 'code.ts')))
+        const removed = yield* review.load()
+        expect(removed.review.files).toContainEqual({ path: 'code.ts', status: 'D' })
+        expect(removed.notice).toContain('removed on disk')
+        yield* review.open(untracked)
+        yield* waitForText(terminal, 'another buffer')
+        yield* Effect.promise(() => rm(join(files.root, 'untracked.txt')))
+        const disappeared = yield* review.load()
+        expect(disappeared.review.files).toEqual([{ path: 'code.ts', status: 'D' }])
+        expect(disappeared.notice).toContain('removed on disk')
+      }).pipe(Effect.provide(reviewLayer))
+    }),
+  20000,
+)
+
+it.live(
+  'automatically discovers external edits and untracked files in the complete live CLI',
+  () =>
+    Effect.gen(function* () {
+      const files = yield* fixture
+      const view = yield* screen
+      const terminal = new EditorTerminal(view.renderer, { width: 100, height: 28 })
+      view.renderer.root.add(terminal)
+      terminal.focus()
+
+      const child = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const child = Bun.spawn(
+            [
+              'bun',
+              fileURLToPath(new URL('./main.tsx', import.meta.url)),
+              '--live',
+              '--repo',
+              files.root,
+              '--editor',
+              `nvim -u "${files.config}" -i NONE`,
+            ],
+            {
+              env: {
+                ...environment,
+                XDG_CONFIG_HOME: join(files.directory, 'config'),
+                XDG_STATE_HOME: files.stateDirectory,
+                TERM: 'xterm-256color',
+              },
+              terminal: { cols: 100, rows: 28, data: (_terminal, data) => terminal.write(data) },
+            },
+          )
+
+          terminal.onData = (data) => child.terminal?.write(data)
+
+          return child
+        }),
+        (child) =>
+          Effect.promise(async () => {
+            child.kill('SIGKILL')
+            await child.exited
+            child.terminal?.close()
+          }),
+      )
+
+      yield* waitForText(terminal, 'live · attached HEAD')
+      yield* waitForText(terminal, 'No changed files')
+      yield* Effect.promise(() =>
+        writeFile(join(files.root, 'code.ts'), 'export const value = 99\nkeep\n'),
+      )
+      yield* waitForText(terminal, 'export const value = 99')
+      yield* Effect.promise(() => files.git('commit', '-am', 'agent commit'))
+      yield* Effect.promise(() => writeFile(join(files.root, 'new-live.ts'), 'new file\n'))
+      yield* waitForText(terminal, 'new-live.ts')
+      yield* waitForText(terminal, '0/2 viewed')
+      expect(terminal.screen().text).toContain('export const value = 99')
+      yield* Effect.promise(() => rm(join(files.root, 'new-live.ts')))
+      yield* waitForText(terminal, '0/1 viewed')
+      yield* Effect.promise(() => view.mockInput.typeText('q'))
+      expect(
+        yield* Effect.promise(() => child.exited).pipe(
+          Effect.timeout('5 seconds'),
+          Effect.mapError(() => new ScreenFailure({ message: terminal.screen().text })),
+        ),
+      ).toBe(0)
+    }),
+  20000,
+)
 
 it.live(
   'reviews and edits real buffers through Neovim with user config, virtual deletions, save invalidation and resume',
@@ -388,7 +574,7 @@ it.live(
         yield* Effect.promise(() => writeFile(join(files.root, 'code.ts'), Buffer.from([0, 1, 2])))
         expect((yield* review.open(file).pipe(Effect.flip))._tag).toBe('TerminalError')
         yield* Effect.promise(() => writeFile(join(files.root, 'code.ts'), 'safe again\n'))
-        expect((yield* review.open(file)).review.headCommit).toBe(initial.review.headCommit)
+        expect((yield* review.open(file)).review).toEqual(initial.review)
         expect(
           yield* Effect.promise(() => readFile(join(files.directory, 'outside.txt'), 'utf8')),
         ).toBe('private outside content')
@@ -456,7 +642,7 @@ it.live(
         yield* Effect.promise(() => writeFile(path, '{broken'))
         expect((yield* review.load().pipe(Effect.flip))._tag).toBe('TerminalError')
         const retained = yield* review.open(file)
-        expect(retained.review.headCommit).toBe(initial.review.headCommit)
+        expect(retained.review).toEqual(initial.review)
         expect(retained.viewed.has(file.path)).toBe(true)
         expect(yield* Effect.promise(() => readFile(path, 'utf8'))).toBe('{broken')
       }).pipe(Effect.provide(reviewLayer))

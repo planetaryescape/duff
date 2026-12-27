@@ -28,6 +28,8 @@ const HunkMovement = Schema.Struct({
   reviewed: Schema.Boolean,
 })
 
+const Synchronization = Schema.Literals(['unchanged', 'reloaded', 'conflict'])
+
 export interface HunkMovement extends Schema.Schema.Type<typeof HunkMovement> {}
 
 export class Neovim extends Context.Service<
@@ -37,7 +39,12 @@ export class Neovim extends Context.Service<
       path: string,
       base: string,
       readonly: boolean,
+      disk?: string,
     ) => Effect.Effect<string, EditorError>
+    readonly synchronize: (
+      path: string,
+      contents: string,
+    ) => Effect.Effect<typeof Synchronization.Type, EditorError>
     readonly fingerprint: () => Effect.Effect<Fingerprint, EditorError>
     readonly display: (settings: EditorDisplay) => Effect.Effect<void, EditorError>
     readonly hunk: (direction: number, edge?: boolean) => Effect.Effect<HunkMovement, EditorError>
@@ -165,13 +172,29 @@ export const makeNeovimLayer = (options: EditorOptions) =>
             catch: editorFailure,
           })
         }),
-        open: Effect.fn('Neovim.open')(function* (path, base, readonly) {
+        open: Effect.fn('Neovim.open')(function* (path, base, readonly, disk) {
           const hash = yield* Effect.tryPromise({
-            try: () => client.lua('return DuffReview.open(...)', [path, base, readonly]),
+            try: () =>
+              client.lua('return DuffReview.open(...)', [
+                path,
+                base,
+                readonly,
+                ...(disk === undefined ? [] : [disk]),
+              ]),
             catch: editorFailure,
           })
 
           return yield* Schema.decodeUnknownEffect(Schema.String)(hash).pipe(
+            Effect.mapError(editorFailure),
+          )
+        }),
+        synchronize: Effect.fn('Neovim.synchronize')(function* (path, contents) {
+          const outcome = yield* Effect.tryPromise({
+            try: () => client.lua('return DuffReview.synchronize(...)', [path, contents]),
+            catch: editorFailure,
+          })
+
+          return yield* Schema.decodeUnknownEffect(Synchronization)(outcome).pipe(
             Effect.mapError(editorFailure),
           )
         }),

@@ -21,6 +21,7 @@ export const makeTerminalControllerLayer = (store: ReviewStore) =>
       const review = yield* TerminalReview
       const editor = yield* Neovim
       let state = store.getSnapshot()
+      let hasOpenedFile = false
       yield* editor.display(state.display)
       const files = () => state.review?.review.files ?? []
       const rows = () => navigationRows(files(), state.fileView, state.collapsed)
@@ -45,8 +46,19 @@ export const makeTerminalControllerLayer = (store: ReviewStore) =>
       }
 
       const openFile = Effect.fn('TerminalController.openFile')(function* (file: FileChange) {
-        state = { ...state, review: yield* review.open(file), activePath: file.path }
+        const next = yield* review.open(file)
+        hasOpenedFile = true
+        state = { ...state, review: next, activePath: file.path, notice: next.notice }
         selectFile(file)
+      })
+
+      const poll = Effect.fn('TerminalController.poll')(function* () {
+        const next = yield* review.load()
+        state = { ...state, review: next, notice: next.notice }
+
+        const first = files()[0]
+
+        if (!hasOpenedFile && first) yield* openFile(first)
       })
 
       const selectedFile = () => {
@@ -276,6 +288,11 @@ export const makeTerminalControllerLayer = (store: ReviewStore) =>
             }
 
             case 'refresh': {
+              if (state.review?.mode === 'live') {
+                yield* poll()
+                break
+              }
+
               const path = state.activePath
               state = { ...state, review: yield* review.load() }
               const file = files().find((file) => file.path === path) ?? files()[0]
@@ -285,6 +302,9 @@ export const makeTerminalControllerLayer = (store: ReviewStore) =>
               break
             }
 
+            case 'poll':
+              if (state.review?.mode === 'live') yield* poll()
+              break
             case 'saved':
               state = { ...state, review: yield* review.saved(action.path, action.hash) }
               break

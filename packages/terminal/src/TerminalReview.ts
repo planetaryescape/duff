@@ -12,6 +12,7 @@ import { dirname, join, relative } from 'node:path'
 
 import { BranchReview, Commit, type FileChange, GitPath, type Review } from '@duff/core/review'
 import { fileSnapshots } from '@duff/core/review-progress'
+import type { WorkspaceComparison } from '@duff/core/workspace-review'
 import { Context, Effect, Layer, Schema } from 'effect'
 
 import { type EditorError, Neovim } from './Neovim'
@@ -32,11 +33,17 @@ export class TerminalError extends Schema.TaggedError<TerminalError>()('Terminal
   message: Schema.String,
 }) {}
 
-export interface TerminalState {
-  readonly review: Review
+interface TerminalProgress {
   readonly viewed: ReadonlySet<string>
   readonly selected: string | undefined
+  readonly notice?: string
 }
+
+export type TerminalState = TerminalProgress &
+  (
+    | { readonly mode: 'branch'; readonly review: Review }
+    | { readonly mode: 'live'; readonly review: WorkspaceComparison }
+  )
 
 export class TerminalReview extends Context.Service<
   TerminalReview,
@@ -109,8 +116,16 @@ export const makeTerminalReviewLayer = (options: ReviewOptions) =>
         return Effect.succeed(review)
       }
 
-      const state = Effect.fn('TerminalReview.state')(function* () {
-        return { review: yield* current(), viewed: new Set(viewed.keys()), selected }
+      const state = Effect.fn('TerminalReview.state')(function* (): Effect.fn.Return<
+        TerminalState,
+        TerminalError
+      > {
+        return {
+          mode: 'branch',
+          review: yield* current(),
+          viewed: new Set(viewed.keys()),
+          selected,
+        }
       })
 
       const persist = Effect.fn('TerminalReview.persist')(function* () {
