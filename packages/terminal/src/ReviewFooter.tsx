@@ -43,6 +43,7 @@ export function ReviewFooter({ state, dispatch, width }: FooterProps) {
           onMouseDown={() => dispatch({ type: 'viewedNext' })}
         >{` ${keys.markNext.toUpperCase()} read+next `}</text>
         <text flexShrink={1} minWidth={0} fg={palette.muted} wrapMode="none" truncate>
+          {`${state.settings.keys.repositories.toUpperCase()} repos  ${state.settings.keys.compact.toUpperCase()} layout  `}
           {state.editorFocused ? ':DuffViewed' : 'v viewed  u unread'}
           {width >= 100
             ? `  ${keys.focusMode.toUpperCase()} focus ${state.display.focusMode ? 'on' : 'off'}  ${keys.removedLines.toUpperCase()} removed ${state.display.showRemovedLines ? 'on' : 'off'}`

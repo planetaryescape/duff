@@ -45,9 +45,23 @@ export type TerminalState = TerminalProgress &
     | { readonly mode: 'live'; readonly review: WorkspaceComparison }
   )
 
+export interface RepositoryStatus {
+  readonly root: string
+  readonly label: string
+  readonly files: number
+  readonly unread: boolean
+  readonly error: string | undefined
+}
+
+export interface WorkspaceNavigation {
+  readonly list: () => Effect.Effect<ReadonlyArray<RepositoryStatus>>
+  readonly select: (root: string) => Effect.Effect<TerminalState, TerminalError | EditorError>
+}
+
 export class TerminalReview extends Context.Service<
   TerminalReview,
   {
+    readonly workspace?: WorkspaceNavigation
     readonly load: () => Effect.Effect<TerminalState, TerminalError | EditorError>
     readonly open: (file: FileChange) => Effect.Effect<TerminalState, TerminalError | EditorError>
     readonly toggleViewed: () => Effect.Effect<TerminalState, TerminalError | EditorError>

@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { lstat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
 import { Run } from '@effected/commands'
 import { Git } from '@effected/git'
 import { Context, Effect, Layer, Schema } from 'effect'
@@ -7,7 +11,7 @@ import { gitCommand, makeGitProcessLayer } from '../git-context/GitProcess'
 import { Commit, FileChange, GitPath } from './BranchReview'
 
 export const WorkspaceBase = Schema.Struct({
-  root: Schema.String,
+  root: Schema.String.check(Schema.isPattern(/^\//)),
   commit: Commit,
 })
 
@@ -17,6 +21,7 @@ export const WorkspaceComparison = Schema.Struct({
   root: Schema.String,
   baseCommit: Commit,
   files: Schema.Array(FileChange),
+  activity: Schema.String,
 })
 
 export interface WorkspaceComparison extends Schema.Schema.Type<typeof WorkspaceComparison> {}
@@ -37,6 +42,21 @@ const failure = () =>
   new WorkspaceError({
     message: 'Could not inspect the live workspace. Check Git and the repository, then refresh.',
   })
+
+async function existingDirectory(candidate: string): Promise<string> {
+  try {
+    const stat = await lstat(candidate)
+
+    return stat.isDirectory() ? candidate : dirname(candidate)
+  } catch (error) {
+    if (!Schema.is(Schema.Struct({ code: Schema.Literal('ENOENT') }))(error)) throw error
+    const parent = dirname(candidate)
+
+    if (parent === candidate) throw error
+
+    return existingDirectory(parent)
+  }
+}
 
 export const makeWorkspaceReviewLayer = (environment: NodeJS.ProcessEnv) =>
   Layer.effect(
@@ -63,7 +83,12 @@ export const makeWorkspaceReviewLayer = (environment: NodeJS.ProcessEnv) =>
 
       return WorkspaceReview.of({
         attach: Effect.fn('WorkspaceReview.attach')(function* (directory) {
-          const root = yield* upstream.repoRoot(directory).pipe(Effect.mapError(failure))
+          const existing = yield* Effect.tryPromise({
+            try: () => existingDirectory(directory),
+            catch: failure,
+          })
+
+          const root = yield* upstream.repoRoot(existing).pipe(Effect.mapError(failure))
 
           const output = yield* git(root, [
             'rev-parse',
@@ -135,12 +160,35 @@ export const makeWorkspaceReviewLayer = (environment: NodeJS.ProcessEnv) =>
             )
           }
 
+          const files = Array.from(changes.values()).sort((left, right) =>
+            left.path.localeCompare(right.path),
+          )
+
+          const metadata = yield* Effect.forEach(
+            files,
+            (file) =>
+              Effect.tryPromise({
+                try: async () => {
+                  try {
+                    const stat = await lstat(join(base.root, file.path))
+
+                    return [file, stat.size, stat.mtimeMs, stat.ctimeMs]
+                  } catch (error) {
+                    if (Schema.is(Schema.Struct({ code: Schema.Literal('ENOENT') }))(error))
+                      return [file, 'missing']
+                    throw error
+                  }
+                },
+                catch: failure,
+              }),
+            { concurrency: 4 },
+          )
+
           return WorkspaceComparison.make({
             root: base.root,
             baseCommit: base.commit,
-            files: Array.from(changes.values()).sort((left, right) =>
-              left.path.localeCompare(right.path),
-            ),
+            files,
+            activity: createHash('sha256').update(JSON.stringify(metadata)).digest('hex'),
           })
         }),
       })

@@ -19,6 +19,8 @@ const FunctionKey = Schema.Literals([
 ])
 
 const Keys = Schema.Struct({
+  repositories: Schema.optionalKey(FunctionKey),
+  compact: Schema.optionalKey(FunctionKey),
   focus: FunctionKey.pipe(Schema.withDecodingDefaultKey(Effect.succeed('f6'))),
   previousHunk: FunctionKey.pipe(Schema.withDecodingDefaultKey(Effect.succeed('f7'))),
   nextHunk: FunctionKey.pipe(Schema.withDecodingDefaultKey(Effect.succeed('f8'))),
@@ -58,7 +60,12 @@ export const TerminalSettings = Schema.Struct({
   keys: Keys.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 })
 
-export interface TerminalSettings extends Schema.Schema.Type<typeof TerminalSettings> {}
+export interface TerminalSettings extends Schema.Schema.Type<typeof TerminalSettings> {
+  readonly keys: typeof Keys.Type & {
+    readonly repositories: typeof FunctionKey.Type
+    readonly compact: typeof FunctionKey.Type
+  }
+}
 
 export class TerminalConfigError extends Schema.TaggedError<TerminalConfigError>()(
   'TerminalConfigError',
@@ -106,7 +113,7 @@ export const readTerminalSettings = Effect.fn('TerminalConfig.read')(function* (
       new TerminalConfigError({ message: `Could not read Duff configuration at ${path}.` }),
   })
 
-  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TerminalSettings), {
+  const settings = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TerminalSettings), {
     onExcessProperty: 'error',
   })(contents).pipe(
     Effect.mapError(
@@ -116,4 +123,36 @@ export const readTerminalSettings = Effect.fn('TerminalConfig.read')(function* (
         }),
     ),
   )
+
+  const choices: ReadonlyArray<typeof FunctionKey.Type> = [
+    'f4',
+    'f5',
+    'f1',
+    'f2',
+    'f3',
+    'f6',
+    'f7',
+    'f8',
+    'f9',
+    'f10',
+    'f11',
+    'f12',
+  ]
+
+  const used = new Set(Object.values(settings.keys))
+  const compact = settings.keys.compact ?? choices.find((key) => !used.has(key))
+
+  if (compact === undefined)
+    return yield* new TerminalConfigError({
+      message: 'No unused function key is available for compact navigation.',
+    })
+  used.add(compact)
+  const repositories = settings.keys.repositories ?? choices.find((key) => !used.has(key))
+
+  if (repositories === undefined)
+    return yield* new TerminalConfigError({
+      message: 'No unused function key is available for repository navigation.',
+    })
+
+  return { ...settings, keys: { ...settings.keys, compact, repositories } }
 })

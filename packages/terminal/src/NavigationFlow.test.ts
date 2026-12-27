@@ -442,9 +442,9 @@ it.live(
       )
 
       for (const { width, height, editorWidth, editorHeight } of [
-        { width: 80, height: 24, editorWidth: 44, editorHeight: 20 },
+        { width: 80, height: 24, editorWidth: 80, editorHeight: 20 },
         { width: 160, height: 45, editorWidth: 116, editorHeight: 41 },
-        { width: 60, height: 18, editorWidth: 33, editorHeight: 14 },
+        { width: 60, height: 18, editorWidth: 60, editorHeight: 14 },
         { width: 120, height: 30, editorWidth: 76, editorHeight: 26 },
       ]) {
         view.resize(width, height)

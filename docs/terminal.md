@@ -31,9 +31,27 @@ This opt-in mode works directly on the current branch, including `main`. Core's 
 
 When an open file changes externally, Duff reloads its clean buffer and restores the cursor and viewport rather than reopening at the first hunk. If there are unsaved edits, it leaves the buffer untouched and shows a conflict notice. Resolve through normal Neovim actions, such as `:edit!` to explicitly discard the buffer's changes and reload disk. Duff does not issue that command automatically. Removed files leave the open buffer intact with a notice; explicitly reopening a tracked deletion shows the read-only base snapshot. An untracked file that disappears is removed from the file list without destroying its open buffer.
 
-Live viewed marks are in memory, invalidate when the disk fingerprint changes, and do not acquire the branch-review progress lock or write its files. Restarting captures a new baseline and clears live marks. `r` refreshes live state without resetting the reading position. Closing Neovim cancels in-flight polling before terminal teardown.
+For live reviewed buffers only, a buffer-local `FileChangedShell` handler delegates external-change decisions to Duff's synchronizer. This prevents a native reload prompt from blocking repository switching behind the picker. The picker also closes before asynchronous selection, leaving native diagnostics visible. Branch-review buffers retain their existing behavior.
 
-`--base` and `--live` are mutually exclusive. Omitting `--live` keeps the existing branch-review behavior and persistent progress. The live slice is single-repository only: repo switching, compact companion layout, conversation registration, MCP controls, and Rex placement are not implemented. The reusable Git capability is exposed through `@duff/core/workspace-review`, not a separate terminal-only Git implementation.
+Live viewed marks are in memory, invalidate when the disk fingerprint changes, and do not acquire the branch-review progress lock or write its files. Restarting clears live marks. Plain `--live` captures a new baseline on restart; a conversation registry retains its original baseline. `r` refreshes live state without resetting the reading position. Closing Neovim cancels in-flight polling before terminal teardown.
+
+`--base` and live mode are mutually exclusive. Omitting live options keeps the existing branch-review behavior and persistent progress. The reusable Git capabilities are exposed through `@duff/core/workspace-review` and `@duff/core/companion-registry`, not a separate terminal-only Git implementation.
+
+## Conversation companion
+
+```sh
+bun run tui --live --compact --repo /first/repo --repo /second/repo
+bun run tui --session ses_CONVERSATION --compact
+bun run tui --register --session ses_CONVERSATION --repo /absolute/repository
+```
+
+One process hosts one Neovim and multiple repository reviews. F5 opens the repository picker; j/k select, Enter switches, Escape closes. Switching restores that repository's selected file, cursor and viewport, sidebar list/tree choice and collapsed folders. Neovim retains buffers and unsaved edits. Activity in another repository adds a badge without changing the active repository or jumping to a file. Invalid registrations show an unavailable entry and do not prevent healthy repositories from refreshing.
+
+F4 toggles the sidebar-free layout. F6 temporarily opens the file picker over the editor in compact mode. Terminals narrower than 90 columns use that overlay automatically. Existing custom function keys are preserved: omitted `compact` and `repositories` bindings receive unused keys, shown in the footer. `:DuffCompact` and `:DuffRepositories` offer the same actions.
+
+`--session` implies live and compact mode and can start outside Git while waiting for registrations. `--register` is a bounded, noninteractive command; its repository argument can be an existing file or a not-yet-created path inside a repository. The core registry pins the first successful attachment's HEAD atomically across concurrent processes and later commits. Repository metadata lives under `$XDG_STATE_HOME/duff/companions/<conversation>/`, otherwise `~/.local/state/duff/companions/<conversation>/`. It contains roots and immutable commits, not copied source. The registry persists until explicitly removed; there is no automatic session-deletion cleanup.
+
+The owner's OpenCode integration and Rex placement are local dotfiles, not Duff runtime dependencies. The before-edit plugin registers patch/write/edit targets; shell-based changes require explicit registration before mutation. The `/code` TUI command opens or reuses a Rex companion, with `hide` and `full` presentation actions that preserve its running Neovim. It does not change the conversation's home directory. Duff currently exposes these companion operations through its CLI, not an MCP server.
 
 ## Controls
 
@@ -43,7 +61,7 @@ F9 marks the active file viewed and opens the next unviewed file at its first di
 
 F10 toggles focus mode, folding unchanged code around each hunk. F11 toggles virtual removed lines without changing buffer contents or hiding deletion signs. Deleted-file snapshots remain visible because they contain the removed file itself. F12 opens a keyboard-help panel; F12 or Escape closes it and restores the previous focus. The footer shows mark-and-next, help, viewed controls and presentation state.
 
-All seven global keys are configurable and reserved. Other editor input, including Tab, Escape outside help, Ctrl-C, motions, search, completion and user mappings, goes to Neovim. Focus mode uses native folds and restores the window's folding options and saved manual fold ranges when disabled or when leaving the buffer. Range anchors track buffer edits; focus folds recompute after edits and saves.
+All global keys are configurable and reserved. Other editor input, including Tab, Escape outside help, Ctrl-C, motions, search, completion and user mappings, goes to Neovim. Focus mode uses native folds and restores the window's folding options and saved manual fold ranges when disabled or when leaving the buffer. Range anchors track buffer edits; focus folds recompute after edits and saves.
 
 | Sidebar | Action |
 | --- | --- |

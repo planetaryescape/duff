@@ -22,6 +22,16 @@ export const makeTerminalControllerLayer = (store: ReviewStore) =>
       const editor = yield* Neovim
       let state = store.getSnapshot()
       let hasOpenedFile = false
+
+      const navigation = new Map<
+        string,
+        {
+          readonly selection: string | undefined
+          readonly collapsed: ReadonlySet<string>
+          readonly fileView: 'list' | 'tree'
+        }
+      >()
+
       yield* editor.display(state.display)
       const files = () => state.review?.review.files ?? []
       const rows = () => navigationRows(files(), state.fileView, state.collapsed)
@@ -53,7 +63,17 @@ export const makeTerminalControllerLayer = (store: ReviewStore) =>
       })
 
       const poll = Effect.fn('TerminalController.poll')(function* () {
-        const next = yield* review.load()
+        const next = yield* review.load().pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              if (review.workspace) {
+                const repositories = yield* review.workspace.list()
+                state = { ...state, repositories }
+              }
+            }),
+          ),
+        )
+
         state = { ...state, review: next, notice: next.notice }
 
         const first = files()[0]
@@ -288,7 +308,7 @@ export const makeTerminalControllerLayer = (store: ReviewStore) =>
             }
 
             case 'refresh': {
-              if (state.review?.mode === 'live') {
+              if (review.workspace) {
                 yield* poll()
                 break
               }
@@ -303,8 +323,74 @@ export const makeTerminalControllerLayer = (store: ReviewStore) =>
             }
 
             case 'poll':
-              if (state.review?.mode === 'live') yield* poll()
+              if (review.workspace) yield* poll()
               break
+            case 'compact':
+              state = { ...state, compact: !state.compact }
+              break
+            case 'repositories':
+              if (review.workspace) {
+                const repositories = yield* review.workspace.list()
+
+                const selected = Math.max(
+                  0,
+                  repositories.findIndex(
+                    (repository) => repository.root === state.review?.review.root,
+                  ),
+                )
+
+                state = {
+                  ...state,
+                  repositories,
+                  repositoryPicker: !state.repositoryPicker,
+                  repositorySelection: selected,
+                }
+              }
+
+              break
+            case 'repositoryMove':
+              state = {
+                ...state,
+                repositorySelection: Math.max(
+                  0,
+                  Math.min(
+                    state.repositories.length - 1,
+                    state.repositorySelection + action.direction,
+                  ),
+                ),
+              }
+              break
+            case 'repository': {
+              if (!review.workspace) break
+              const root = state.review?.review.root
+
+              if (root)
+                navigation.set(root, {
+                  selection: state.selection,
+                  collapsed: state.collapsed,
+                  fileView: state.fileView,
+                })
+              state = { ...state, repositoryPicker: false, editorFocused: true, busy: true }
+              store.set(state)
+              const next = yield* review.workspace.select(action.root)
+              const saved = navigation.get(action.root)
+              hasOpenedFile = true
+              state = {
+                ...state,
+                review: next,
+                repositories: yield* review.workspace.list(),
+                repositoryPicker: false,
+                activePath: next.selected,
+                selection:
+                  saved?.selection ?? (next.selected ? `file:${next.selected}` : undefined),
+                collapsed: saved?.collapsed ?? new Set(),
+                fileView: saved?.fileView ?? state.settings.fileView,
+                editorFocused: true,
+                notice: next.notice,
+              }
+              break
+            }
+
             case 'saved':
               state = { ...state, review: yield* review.saved(action.path, action.hash) }
               break

@@ -12,6 +12,7 @@ export function ReviewHelp({ keys, width, height }: HelpProps) {
 
   const lines = [
     'Review controls',
+    `${keys.repositories.toUpperCase()}  Pick repository · ${keys.compact.toUpperCase()} compact layout`,
     `${keys.focus.toUpperCase()}  Switch files / Neovim`,
     `${keys.previousHunk.toUpperCase()} / ${keys.nextHunk.toUpperCase()}  Previous / next hunk across files`,
     `${keys.markNext.toUpperCase()}  Mark viewed and open next unread`,

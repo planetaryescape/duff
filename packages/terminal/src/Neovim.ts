@@ -45,6 +45,11 @@ export class Neovim extends Context.Service<
       path: string,
       contents: string,
     ) => Effect.Effect<typeof Synchronization.Type, EditorError>
+    readonly remember: () => Effect.Effect<void, EditorError>
+    readonly activate: (
+      root: string,
+      path: string | undefined,
+    ) => Effect.Effect<boolean, EditorError>
     readonly fingerprint: () => Effect.Effect<Fingerprint, EditorError>
     readonly display: (settings: EditorDisplay) => Effect.Effect<void, EditorError>
     readonly hunk: (direction: number, edge?: boolean) => Effect.Effect<HunkMovement, EditorError>
@@ -195,6 +200,26 @@ export const makeNeovimLayer = (options: EditorOptions) =>
           })
 
           return yield* Schema.decodeUnknownEffect(Synchronization)(outcome).pipe(
+            Effect.mapError(editorFailure),
+          )
+        }),
+        remember: Effect.fn('Neovim.remember')(function* () {
+          yield* Effect.tryPromise({
+            try: () => client.lua('DuffReview.remember()'),
+            catch: editorFailure,
+          })
+        }),
+        activate: Effect.fn('Neovim.activate')(function* (root, path) {
+          const value = yield* Effect.tryPromise({
+            try: () =>
+              client.lua(
+                'return DuffReview.activate(...)',
+                path === undefined ? [root] : [root, path],
+              ),
+            catch: editorFailure,
+          })
+
+          return yield* Schema.decodeUnknownEffect(Schema.Boolean)(value).pipe(
             Effect.mapError(editorFailure),
           )
         }),

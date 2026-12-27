@@ -42,6 +42,8 @@ it.effect(
         showRemovedLines: true,
         focusContext: 3,
         keys: {
+          repositories: 'f5',
+          compact: 'f4',
           focus: 'f6',
           previousHunk: 'f7',
           nextHunk: 'f8',
@@ -64,6 +66,8 @@ it.effect(
         showRemovedLines: true,
         focusContext: 3,
         keys: {
+          repositories: 'f5',
+          compact: 'f4',
           focus: 'f6',
           previousHunk: 'f7',
           nextHunk: 'f1',

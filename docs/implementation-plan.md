@@ -94,4 +94,10 @@ Qualification: full checks, 328 application tests plus rule tests, build/package
 Status: implemented locally; verification and delivery state are recorded in the [log](implementation-log.md#2026-12-27-single-repository-live-terminal-review).
 Scope: opt-in `--live`, reusable core working-tree inspection, HEAD captured at launch, untracked discovery, serialized polling, safe external Neovim reload, stable reading position, and process-local viewed marks. Existing branch and extension review semantics remain unchanged.
 Acceptance: changes on `main` appear before committing; later commits do not erase the review; external updates preserve the cursor and viewport; unsaved buffers survive external conflicts; new and removed paths update automatically; normal quit does not hang on an in-flight poll.
-Next slices, not implemented: multi-repository selection with per-repo reading state, compact navigation beside chat, explicit conversation repo registration, and Rex pane placement. No OpenCode source, Rex, or dotfiles changes belong to this first slice.
+Follow-up multi-repository selection, compact navigation, conversation registration and local Rex placement are delivered in S14 below. They remain separate from the original S13 foundation.
+
+## S14: Home-chat multi-repository companion
+
+Status: implemented and verified locally; delivery evidence is in the [log](implementation-log.md#2026-12-27-multi-repository-home-chat-companion).
+Scope: one Neovim with repository selection, per-repo reading/sidebar state, inactive activity badges, compact overlays and a durable session-keyed first-attachment registry. The owner's local dotfiles supply OpenCode edit registration, `/code`, and SDK-backed reusable Rex split/hide/full controls. There is no OpenCode or Rex source change and no new daemon.
+Acceptance: home-directory startup waits for external registrations; commits retain the pinned baseline; switching preserves cursor, viewport and unsaved edits; background changes do not select another repo; empty repos show a read-only scratch buffer; compiled CLI flows pass against real temporary Git repositories and Neovim.

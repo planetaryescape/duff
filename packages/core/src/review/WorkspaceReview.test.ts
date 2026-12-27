@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 
+import { CompanionRegistry, makeCompanionRegistryLayer } from './CompanionRegistry'
 import { makeWorkspaceReviewLayer, WorkspaceReview } from './WorkspaceReview'
 
 const execute = promisify(execFile)
@@ -34,6 +35,47 @@ const fixture = Effect.acquireRelease(
     return { root, git }
   }),
   ({ root }) => Effect.promise(() => rm(root, { recursive: true, force: true })),
+)
+
+it.effect(
+  'registers conversation repositories atomically and retains the first baseline across concurrent calls and commits',
+  () =>
+    Effect.gen(function* () {
+      const files = yield* fixture
+      const second = yield* fixture
+      yield* Effect.gen(function* () {
+        const registry = yield* CompanionRegistry
+        expect(yield* registry.list('chat')).toEqual([])
+
+        const attached = yield* Effect.all(
+          [
+            registry.register('chat', join(files.root, 'new', 'nested', 'file.ts')),
+            registry.register('chat', files.root),
+            registry.register('chat', second.root),
+          ],
+          { concurrency: 3 },
+        )
+
+        expect(attached[0]).toEqual(attached[1])
+        yield* Effect.promise(async () => {
+          await writeFile(join(files.root, 'tracked.txt'), 'committed later\n')
+          await files.git('commit', '-am', 'later')
+        })
+        expect(yield* registry.register('chat', files.root)).toEqual(attached[0])
+        const listed = yield* registry.list('chat')
+        expect(listed.map((base) => base.root).sort()).toEqual([files.root, second.root].sort())
+        expect((yield* registry.list('different-chat')).length).toBe(0)
+        expect((yield* registry.register('../escape', files.root).pipe(Effect.flip))._tag).toBe(
+          'CompanionRegistryError',
+        )
+      }).pipe(
+        Effect.provide(
+          makeCompanionRegistryLayer(join(files.root, 'state')).pipe(
+            Layer.provide(makeWorkspaceReviewLayer(environment)),
+          ),
+        ),
+      )
+    }),
 )
 
 it.effect(

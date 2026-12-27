@@ -1,12 +1,13 @@
 import type { EmbeddedTerminalRenderable } from '@opentui/core'
 import { useKeyboard, useTerminalDimensions } from '@opentui/react'
-import { Match } from 'effect'
 import { useSyncExternalStore } from 'react'
 
 import { EditorPane } from './EditorPane'
 import { displayPath } from './FileNavigation'
 import { FileSidebar } from './FileSidebar'
+import { RepositoryPicker } from './RepositoryPicker'
 import { ReviewFooter } from './ReviewFooter'
+import { ReviewHeader } from './ReviewHeader'
 import { ReviewHelp } from './ReviewHelp'
 import type { ReviewStore } from './ReviewStore'
 import {
@@ -16,7 +17,7 @@ import {
   useReviewPalette,
 } from './ReviewTheme'
 import type { EditorDisplay, TerminalSettings } from './TerminalConfig'
-import type { TerminalState } from './TerminalReview'
+import type { RepositoryStatus, TerminalState } from './TerminalReview'
 
 export type Action =
   | { readonly type: 'focus' }
@@ -39,6 +40,10 @@ export type Action =
   | { readonly type: 'help' }
   | { readonly type: 'refresh' }
   | { readonly type: 'poll' }
+  | { readonly type: 'compact' }
+  | { readonly type: 'repositories' }
+  | { readonly type: 'repositoryMove'; readonly direction: number }
+  | { readonly type: 'repository'; readonly root: string }
   | { readonly type: 'hunk'; readonly direction: number }
   | { readonly type: 'quit' }
   | { readonly type: 'exited'; readonly code: number }
@@ -47,6 +52,10 @@ export type Action =
 
 export interface AppState {
   readonly review: TerminalState | undefined
+  readonly repositories: ReadonlyArray<RepositoryStatus>
+  readonly repositoryPicker: boolean
+  readonly repositorySelection: number
+  readonly compact: boolean
   readonly settings: TerminalSettings
   readonly fileView: 'list' | 'tree'
   readonly collapsed: ReadonlySet<string>
@@ -64,6 +73,10 @@ export interface AppState {
 export function initialAppState(settings: TerminalSettings): AppState {
   return {
     review: undefined,
+    repositories: [],
+    repositoryPicker: false,
+    repositorySelection: 0,
+    compact: false,
     settings,
     fileView: settings.fileView,
     collapsed: new Set(),
@@ -97,6 +110,24 @@ export function ReviewApp({ state, terminal, dispatch }: AppProps) {
   useKeyboard((key) => {
     if (key.eventType === 'release') return
 
+    if (state.repositoryPicker) {
+      key.preventDefault()
+      key.stopPropagation()
+
+      if (key.name === 'escape' || key.name === keys.repositories)
+        dispatch({ type: 'repositories' })
+
+      if (key.name === 'j' || key.name === 'down')
+        dispatch({ type: 'repositoryMove', direction: 1 })
+
+      if (key.name === 'k' || key.name === 'up') dispatch({ type: 'repositoryMove', direction: -1 })
+      const selected = state.repositories[state.repositorySelection]
+
+      if (key.name === 'return' && selected) dispatch({ type: 'repository', root: selected.root })
+
+      return
+    }
+
     if (state.helpOpen) {
       key.preventDefault()
       key.stopPropagation()
@@ -109,6 +140,10 @@ export function ReviewApp({ state, terminal, dispatch }: AppProps) {
 
     if (!key.ctrl && !key.meta && !key.shift) {
       let global: Action | undefined
+
+      if (key.name === keys.compact && !key.repeated) global = { type: 'compact' }
+
+      if (key.name === keys.repositories && !key.repeated) global = { type: 'repositories' }
 
       if (key.name === keys.focus && !key.repeated) global = { type: 'focus' }
 
@@ -200,38 +235,20 @@ export function ReviewApp({ state, terminal, dispatch }: AppProps) {
     }
   })
 
-  const title = state.review
-    ? Match.value(state.review).pipe(
-        Match.when(
-          { mode: 'branch' },
-          ({ review }) => `${review.headBranch} → ${review.baseBranch}`,
-        ),
-        Match.when(
-          { mode: 'live' },
-          ({ review }) => `live · attached HEAD ${review.baseCommit.slice(0, 8)}`,
-        ),
-        Match.exhaustive,
-      )
-    : 'Opening review'
-
-  const description =
-    state.review?.mode === 'live'
-      ? 'disk vs attached HEAD · includes pre-existing changes'
-      : 'editable workspace vs merge base'
+  const compact = state.compact || width < 90
 
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={palette.background}>
-      <text height={1} fg={palette.text} wrapMode="none" truncate>
-        {' '}
-        {`duff  ${title}  ·  ${description}`}
-      </text>
+      <ReviewHeader state={state} dispatch={dispatch} />
       <box flexDirection="row" flexGrow={1} overflow="hidden">
-        <FileSidebar
-          state={state}
-          dispatch={dispatch}
-          width={Math.max(20, Math.min(state.settings.sidebarWidth, Math.floor(width * 0.45)))}
-          height={Math.max(3, height - 3)}
-        />
+        {!compact ? (
+          <FileSidebar
+            state={state}
+            dispatch={dispatch}
+            width={Math.max(20, Math.min(state.settings.sidebarWidth, Math.floor(width * 0.45)))}
+            height={Math.max(3, height - 3)}
+          />
+        ) : null}
         <box flexDirection="column" flexGrow={1} minWidth={1}>
           <text height={1} fg={palette.muted} wrapMode="none" truncate>
             {' '}
@@ -242,6 +259,26 @@ export function ReviewApp({ state, terminal, dispatch }: AppProps) {
         </box>
       </box>
       <ReviewFooter state={state} dispatch={dispatch} width={width} />
+      {compact && !state.editorFocused ? (
+        <box
+          position="absolute"
+          top={1}
+          left={0}
+          width={width}
+          height={Math.max(3, height - 3)}
+          backgroundColor={palette.background}
+        >
+          <FileSidebar
+            state={state}
+            dispatch={dispatch}
+            width={width}
+            height={Math.max(3, height - 3)}
+          />
+        </box>
+      ) : null}
+      {state.repositoryPicker ? (
+        <RepositoryPicker state={state} dispatch={dispatch} width={width} height={height} />
+      ) : null}
       {state.helpOpen ? <ReviewHelp keys={keys} width={width} height={height} /> : null}
     </box>
   )

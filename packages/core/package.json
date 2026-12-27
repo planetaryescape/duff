@@ -9,6 +9,7 @@
     "./discussion-placement": "./src/review/DiscussionPlacement.ts",
     "./review": "./src/review/BranchReview.ts",
     "./workspace-review": "./src/review/WorkspaceReview.ts",
+    "./companion-registry": "./src/review/CompanionRegistry.ts",
     "./review-progress": "./src/review/ReviewProgress.ts",
     "./saved-reviews": "./src/review/SavedReviews.ts",
     "./saved-review-sessions": "./src/review/ReviewSessions.ts",

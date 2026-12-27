@@ -6,6 +6,7 @@ local channel = ...
 local namespace = vim.api.nvim_create_namespace("duff.review")
 local bases = {}
 local hunks = {}
+local reading_views = {}
 local focus_mode = false
 local show_removed = true
 local focus_context = 3
@@ -128,6 +129,14 @@ function DuffReview.open(path, base, readonly, disk)
     base = base, readonly = readonly,
     disk = previous and previous.disk or disk,
   }
+  if disk ~= nil then
+    vim.api.nvim_clear_autocmds({ group = group, event = "FileChangedShell", buffer = buffer })
+    vim.api.nvim_create_autocmd("FileChangedShell", {
+      group = group,
+      buffer = buffer,
+      callback = function() vim.v.fcs_choice = "" end,
+    })
+  end
   vim.api.nvim_set_current_buf(buffer)
   if not readonly then
     refresh(buffer)
@@ -170,6 +179,35 @@ function DuffReview.synchronize(path, contents)
   end
   vim.cmd("redraw!")
   return "reloaded"
+end
+
+function DuffReview.remember()
+  reading_views[vim.api.nvim_get_current_buf()] = vim.fn.winsaveview()
+end
+
+function DuffReview.activate(root, path)
+  if path == nil then
+    local name = "duff://empty/" .. root
+    local buffer = vim.fn.bufnr(name)
+    if buffer == -1 then
+      buffer = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_name(buffer, name)
+      vim.api.nvim_buf_set_lines(buffer, 0, -1, false, { "No changed files in this repository." })
+      vim.bo[buffer].modifiable = false
+      vim.bo[buffer].readonly = true
+    end
+    vim.api.nvim_set_current_dir(root)
+    vim.api.nvim_set_current_buf(buffer)
+    return true
+  end
+  local buffer = vim.fn.bufnr(path)
+  if buffer == -1 or not vim.api.nvim_buf_is_loaded(buffer) then return false end
+  vim.api.nvim_set_current_dir(root)
+  vim.api.nvim_set_current_buf(buffer)
+  local view = reading_views[buffer]
+  if view then vim.fn.winrestview(view) end
+  vim.cmd("redraw!")
+  return true
 end
 
 function DuffReview.fingerprint()
@@ -253,6 +291,8 @@ vim.api.nvim_create_autocmd("WinClosed", {
   callback = function(event) restore_focus(tonumber(event.match)) end,
 })
 vim.api.nvim_create_user_command("DuffFiles", function() vim.rpcnotify(channel, "duff.files") end, {})
+vim.api.nvim_create_user_command("DuffRepositories", function() vim.rpcnotify(channel, "duff.repositories") end, {})
+vim.api.nvim_create_user_command("DuffCompact", function() vim.rpcnotify(channel, "duff.compact") end, {})
 vim.api.nvim_create_user_command("DuffViewed", function() vim.rpcnotify(channel, "duff.viewed") end, {})
 vim.api.nvim_create_user_command("DuffNextHunk", function() vim.rpcnotify(channel, "duff.hunk", 1) end, {})
 vim.api.nvim_create_user_command("DuffPreviousHunk", function() vim.rpcnotify(channel, "duff.hunk", -1) end, {})
