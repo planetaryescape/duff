@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "bun run src/main.tsx",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsrs --noEmit",
     "build": "bun build src/main.tsx --target=bun --packages=external --outdir=dist",
     "compile": "bun build src/main.tsx --compile --outfile dist/duff-tui"
   },

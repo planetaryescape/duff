@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "for file in src/rules/*.test.ts src/effect/rules/*.test.ts src/duff.test.ts; do node \"$file\" || exit $?; done",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsrs --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@oxlint/plugins": "1.87.0"

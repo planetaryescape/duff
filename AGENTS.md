@@ -30,6 +30,7 @@ Use the owner's `maintaining-blueprints` skill in `~/dotfiles` when maintaining 
 Run `bun run check`, `bun run test`, and `bun run build`.
 Terminal integration tests require Neovim 0.10+ and run under Bun via `bun run test:terminal`. They use temporary Git repositories and isolated Neovim config, never the owner's project files or editor config. See `docs/terminal.md` for the first-flow contract.
 The fence is type-aware Oxlint with patched `@effect/tsgo` correctness diagnostics and vendored anti-slop rules, not ESLint. Bun install patches the pinned tools. Oxfmt owns formatting; use `bun run format` and `bun run lint:fix`. Keep policy exceptions explicit in `.oxlintrc.json`. Rule tests require Node 22.18+.
+Workspace typechecks use pinned plain `tsrs` and run sequentially to bound aggregate memory. Their tsconfigs have no Effect plugin; Effect diagnostics remain in the existing patched Oxlint fence. Oxlint and editor patching deliberately retain their current Go backend until a compatible Rust lint upgrade preserves the existing type contracts.
 Run `bun run package` for a self-contained VSIX under `packages/extension`; smoke-test the installed artifact after packaging changes.
 Use Effect-aware tests with real temporary Git repositories for Git behavior.
 Exercise native UI in a clean VSCodium Extension Development Host and inspect screenshots when available.

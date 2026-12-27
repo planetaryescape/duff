@@ -10,7 +10,7 @@
     "dev:local": "DUFF_TELEMETRY=local fish scripts/dev.fish",
     "tui": "bun run packages/terminal/src/main.tsx",
     "compile:terminal": "bun run --cwd packages/terminal compile",
-    "typecheck": "bun run --filter '*' typecheck",
+    "typecheck": "bun run --sequential --filter '*' typecheck",
     "lint": "oxlint --deny-warnings .",
     "lint:fix": "oxlint --deny-warnings --fix .",
     "format": "oxfmt --write packages .vscode .oxlintrc.json .oxfmtrc.json",
@@ -30,6 +30,7 @@
     "oxfmt": "0.72.0",
     "oxlint": "1.87.0",
     "oxlint-tsgolint": "7.0.2003",
+    "tsrs": "7.1.0-rc.3",
     "typescript": "7.0.2",
     "vitest": "5.0.3"
   },

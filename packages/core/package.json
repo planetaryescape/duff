@@ -29,7 +29,7 @@
     "./review-workspaces": "./src/dashboard/ReviewWorkspaces.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsrs --noEmit"
   },
   "dependencies": {
     "@effect/platform-node": "4.0.5",

@@ -635,7 +635,7 @@
   "scripts": {
     "build": "bun build src/extension.ts --target=node --outdir dist --external vscode --format=cjs --sourcemap=external --define 'import.meta={}' --define 'import.meta.url=__filename'",
     "watch": "bun build src/extension.ts --target=node --outdir dist --external vscode --format=cjs --sourcemap=external --define 'import.meta={}' --define 'import.meta.url=__filename' --watch",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsrs --noEmit",
     "package": "bun x @vscode/vsce@4.0.0 package --no-dependencies --allow-missing-repository --skip-license"
   },
   "dependencies": {
